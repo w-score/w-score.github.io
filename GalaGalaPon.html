@@ -122,11 +122,11 @@ table.hasnote{width:100%}
     <button id="btnDlList" onclick="downloadList()" disabled>並べ替え後リスト CSV をダウンロード（JOY・Mulka2 形式入力時は Startlist.csv）</button>
     <button onclick="window.print()">印刷</button>
   </div>
-  <div id="seedPanel" class="row" style="margin-top:6px;align-items:flex-start">
-    <div style="flex-basis:100%"><b>シード指定：</b><span id="seedInfo" class="small"></span></div>
-    <div class="small" style="flex-basis:100%">シード選手は各クラスの最終スタート側の枠に入れます。時刻のあるリストでは「最終スタートから n 分前まで m 分間隔」で既存の枠から選びます（最大4クラス。指定のないクラスは末尾の枠）。抽選はシード／一般で別々に行い、同一所属の調整はまず一般の人だけ、解消しなければシードの人だけを動かします。</div>
-    <div class="row" id="seedRows"></div>
-  </div>
+  <details style="margin-top:6px" id="seedPanel">
+    <summary>シード指定 <span id="seedInfo" class="small" style="font-weight:normal"></span></summary>
+    <div class="small" style="flex-basis:100%;margin-top:4px">シード選手は各クラスの最終スタート側の枠に入れます。時刻のあるリストでは「最終スタートから n 分前まで m 分間隔」で既存の枠から選びます（最大4クラス。指定のないクラスは末尾の枠）。抽選はシード／一般で別々に行い、同一所属の調整はまず一般の人だけ、解消しなければシードの人だけを動かします。</div>
+    <div class="row" id="seedRows" style="margin-top:4px"></div>
+  </details>
   <details style="margin-top:6px">
     <summary>判定の設定（除外語・同一視する所属）</summary>
     <div class="row" style="margin-top:4px;align-items:flex-start">
@@ -343,7 +343,6 @@ function seedSlotPositions(cls, slots, nSeed){
 function buildSeedPanel(){
   const classes = [...new Set(ROWS.map(r => r.cls || ""))].sort((a, b) => a.localeCompare(b, "ja", {numeric: true}));
   const withSeed = classes.filter(c => ROWS.some(r => r.cls === c && r.seeded));
-  const box = document.getElementById("seedPanel");
   const nSeed = ROWS.filter(r => r.seeded).length;
   document.getElementById("seedInfo").textContent = !ROWS.length ? "（ファイルを読み込むとクラスを選べます。入力ファイルの seed 列に seed または ○ を書いた人がシード選手になります）" : nSeed ? `シード選手 ${nSeed} 名（${withSeed.map(c => c + " " + ROWS.filter(r => r.cls === c && r.seeded).length + "名").join("、")}）` : "シード選手なし（入力ファイルの seed 列に seed または ○ を書くと指定できます）";
   for (let i = 1; i <= 4; i++){
@@ -351,7 +350,6 @@ function buildSeedPanel(){
     classes.forEach(c => { const o = document.createElement("option"); o.value = c; o.textContent = c + (withSeed.includes(c) ? " ★" : ""); sel.appendChild(o); });
     sel.value = cur && classes.includes(cur) ? cur : (withSeed[i - 1] || "");
   }
-  box.style.display = "";
 }
 function attachClubs(rows){ rows.forEach((r, i) => { r._i = i; r._clubs = clubsOf(r.club); }); }
 function markPairs(rows){
