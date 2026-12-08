@@ -122,6 +122,17 @@ table.hasnote{width:100%}
     <button id="btnDlList" onclick="downloadList()" disabled>並べ替え後リスト CSV をダウンロード（JOY・Mulka2 形式入力時は Startlist.csv）</button>
     <button onclick="window.print()">印刷</button>
   </div>
+  <details style="margin-top:6px" id="splitPanel">
+    <summary>クラス分割 <span id="splitInfo" class="small" style="font-weight:normal"></span></summary>
+    <div class="row" style="margin-top:4px">
+      <label><input type="number" id="splitMax" value="150" min="2" style="width:64px"> 人超過のクラスを分割</label>
+      <label><input type="radio" name="splitMode" value="spread" checked> 同一所属のメンバーを分散させる</label>
+      <label><input type="radio" name="splitMode" value="group"> 同一所属のメンバーを寄せる</label>
+      <button type="button" id="btnSplit" onclick="applySplit()" disabled>分割する</button>
+      <button type="button" id="btnUnsplit" onclick="undoSplit()" disabled>分割を戻す</button>
+    </div>
+    <div class="small" style="margin-top:4px">指定人数を超えるクラスを、人数がほぼ等しくなるよう必要な数に分けます（M21A → M21A1、M21A2 …）。「分散」は同じ所属の人を各クラスに均等に配り、「寄せる」は同じ所属の人をできるだけ同じクラスに入れます。シード選手は各クラスに均等に配ります。スタート時刻のあるリストでは、枠（時刻）も時刻順に順番に各クラスへ割り振ります。</div>
+  </details>
   <details style="margin-top:6px" id="seedPanel">
     <summary>シード指定 <span id="seedInfo" class="small" style="font-weight:normal"></span></summary>
     <div class="small" style="flex-basis:100%;margin-top:4px">シード選手は各クラスの最終スタート側の枠に入れます。時刻のあるリストでは「最終スタートから n 分前まで m 分間隔」で既存の枠から選びます（最大4クラス。指定のないクラスは末尾の枠）。抽選はシード／一般で別々に行い、同一所属の調整はまず一般の人だけ、解消しなければシードの人だけを動かします。</div>
@@ -303,6 +314,72 @@ function solveClass(people, iters, rng, movable){
     }
   }
   return [order, conflicts(order, keys)];
+}
+// ---------- クラス分割 ----------
+// 指定人数を超えるクラスを k = ceil(n / 上限) 個に分ける。r.cls を "M21A1" のように付け替え、元のクラスは r.cls0 に残す。
+// 分散：所属ごとの人数が多い順に、各クラスへ順に配る（人数の少ないクラスへ）。固める：所属ごとに丸ごと、人数の少ないクラスへ入れる。
+// 枠（時刻）は、クラスの枠を時刻順に並べて i 番目を (i mod k) 番目のクラスへ（並列レーンの重複時刻は各クラスに1つずつ入る）。
+let SPLIT_LOG = [];
+function primaryKey(r){ const ks = Object.keys(r._clubs || {}); return ks.length ? ks.sort()[0] : ""; }
+function applySplit(){
+  if (!ROWS.length) return;
+  undoSplit(true);
+  readSettings(); attachClubs(ROWS);
+  const max = +document.getElementById("splitMax").value || 0; if (max < 2) return;
+  const mode = document.querySelector('input[name="splitMode"]:checked').value;
+  const by = {}; ROWS.forEach(r => (by[r.cls || ""] = by[r.cls || ""] || []).push(r));
+  SPLIT_LOG = [];
+  for (const cls of Object.keys(by)){
+    const members = by[cls].slice().sort(cmpKey); const n = members.length;
+    if (n <= max) continue;
+    const k = Math.ceil(n / max), names = [...Array(k).keys()].map(i => cls + (i + 1));
+    const parts = names.map(() => []), sizeOf = i => parts[i].length;
+    const smallest = () => { let b = 0; for (let i = 1; i < k; i++) if (sizeOf(i) < sizeOf(b)) b = i; return b; };
+    // 所属ごとにまとめる（シードは所属とは別に、先に均等配分）
+    const seeded = members.filter(r => r.seeded), rest = members.filter(r => !r.seeded);
+    seeded.forEach((r, i) => parts[i % k].push(r));
+    const groups = {}; rest.forEach(r => (groups[primaryKey(r)] = groups[primaryKey(r)] || []).push(r));
+    const order = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length || a.localeCompare(b));
+    if (mode === "spread"){
+      for (const g of order){ const g0 = g === "" ? [] : groups[g]; g0.forEach(r => parts[smallest()].push(r)); }
+      (groups[""] || []).forEach(r => parts[smallest()].push(r));            // 所属なしは最後に埋める
+    } else {
+      for (const g of order){ if (g === "") continue; parts[smallest()].push(...groups[g]); }
+      (groups[""] || []).forEach(r => parts[smallest()].push(r));
+    }
+    // 枠（時刻）：時刻順に round-robin
+    const slots = members.map(r => r.time);
+    const timed = slots.every(t => toMin(t) !== null);
+    const slotParts = names.map(() => []);
+    if (timed){ const sorted = slots.slice().sort((a, b) => toMin(a) - toMin(b)); sorted.forEach((t, i) => slotParts[i % k].push(t)); }
+    parts.forEach((ps, pi) => {
+      // 枠の数と人数が合わないときは、多いほうに合わせて人を動かす（まれ）
+      ps.sort(cmpKey);
+      ps.forEach((r, j) => { r.cls0 = r.cls0 ?? r.cls; r.cls = names[pi]; if (timed){ r.time = slotParts[pi][j] ?? r.time; r.time0 = r.time; } });
+    });
+    // 枠数と人数のずれを補正：枠が余る/足りないクラスがあれば人数を枠数に合わせて再配分
+    if (timed){
+      for (let pi = 0; pi < k; pi++){
+        while (parts[pi].length > slotParts[pi].length){ const qi = parts.findIndex(q => q.length < slotParts[parts.indexOf(q)].length); if (qi < 0) break; const r = parts[pi].pop(); parts[qi].push(r); r.cls = names[qi]; }
+      }
+      parts.forEach((ps, pi) => { ps.sort(cmpKey); ps.forEach((r, j) => { r.time = slotParts[pi][j] ?? r.time; r.time0 = r.time; }); });
+    }
+    SPLIT_LOG.push(`${cls} → ` + names.map((nm, i) => `${nm} ${parts[i].length}名`).join("／"));
+  }
+  document.getElementById("splitInfo").textContent = SPLIT_LOG.length ? SPLIT_LOG.join("、") : `（${max} 人を超えるクラスはありません）`;
+  document.getElementById("btnUnsplit").disabled = !SPLIT_LOG.length;
+  buildSeedPanel();
+  runCheck();
+  ga("split_run", SPLIT_LOG.length);
+}
+function undoSplit(silent){
+  let n = 0;
+  ROWS.forEach(r => { if (r.cls0 != null){ r.cls = r.cls0; delete r.cls0; n++; } });
+  ROWS.forEach(r => { const i0 = INPUT.find(x => x.seqno === r.seqno && x.name === r.name); if (i0){ r.time = i0.time; r.time0 = i0.time; } });
+  SPLIT_LOG = [];
+  document.getElementById("splitInfo").textContent = "";
+  document.getElementById("btnUnsplit").disabled = true;
+  if (!silent && n){ buildSeedPanel(); runCheck(); }
 }
 // ---------- シード選手 ----------
 // 入力ファイルの seed 列（seed／○ など）で指定された人を r.seeded=true にしてある。
@@ -602,6 +679,7 @@ function setRows(rows){
   document.getElementById("verify").style.display = "none";
   // 検証用に入力時点の内容（クラス・氏名・時刻の集合）を控えておく
   INPUT = ROWS.map(r => ({seqno: r.seqno, name: r.name, cls: r.cls || "", time: r.time}));
+  SPLIT_LOG = []; document.getElementById("splitInfo").textContent = ""; document.getElementById("btnSplit").disabled = false; document.getElementById("btnUnsplit").disabled = true;
   buildSeedPanel();
   ["btnNext","btnPrev","btnReset","btnDlHtml","btnDlCsv","btnDlList"].forEach(id => document.getElementById(id).disabled = true);
   document.getElementById("histwrap").style.display = "none";
@@ -631,7 +709,7 @@ function runCheck(){
   HIST = []; HISTIDX = -1;
   render(pairs);
   const empty = ROWS.filter(r => !Object.keys(r._clubs).length).length;
-  document.getElementById("status").innerHTML = `全 <span class="stat">${ROWS.length}</span> 名／連続ペア <span class="stat">${pairs.length}</span> 組／該当者 <span class="stat">${ROWS.filter(r => r.dup).length}</span> 名` + (empty ? `　<span class="small">（所属が空欄または判定対象外の人 ${empty} 名）</span>` : "");
+  document.getElementById("status").innerHTML = (SPLIT_LOG.length ? `クラス分割：${esc(SPLIT_LOG.join("、"))}<br>` : "") + `全 <span class="stat">${ROWS.length}</span> 名／連続ペア <span class="stat">${pairs.length}</span> 組／該当者 <span class="stat">${ROWS.filter(r => r.dup).length}</span> 名` + (empty ? `　<span class="small">（所属が空欄または判定対象外の人 ${empty} 名）</span>` : "");
   renderUnify();
   document.getElementById("histwrap").style.display = "none";
   ["btnNext","btnPrev","btnReset","btnDlCsv","btnDlList"].forEach(id => document.getElementById(id).disabled = true);
@@ -675,7 +753,7 @@ function runVerify(){
   const key = r => `${r.seqno}\u0000${r.name}`;
   const inBy = {}, outBy = {};
   INPUT.forEach(r => (inBy[r.cls] = inBy[r.cls] || []).push(r));
-  ROWS.forEach(r => (outBy[r.cls || ""] = outBy[r.cls || ""] || []).push(r));
+  ROWS.forEach(r => (outBy[r.cls0 ?? (r.cls || "")] = outBy[r.cls0 ?? (r.cls || "")] || []).push(r));   // 分割後は元のクラスで照合
   const classes = [...new Set([...Object.keys(inBy), ...Object.keys(outBy)])].sort((a, b) => a.localeCompare(b, "ja", {numeric: true}));
   const rows = []; let allOk = true;
   for (const c of classes){
@@ -691,7 +769,8 @@ function runVerify(){
     if (missing.length) why.push("出力にいない: " + missing.map(r => r.name).join("、"));
     if (extra.length) why.push("入力にいない: " + extra.map(r => r.name).join("、"));
     if (!slotsOk) why.push("スタート枠が入力と一致しない");
-    rows.push(`<tr><td>${esc(c || "(クラスなし)")}</td><td class="num">${i.length}</td><td class="num">${o.length}</td><td class="${ok ? "ok" : "ng"}">${ok ? "OK" : "NG"}</td><td>${esc(why.join("／"))}</td></tr>`);
+    const splitNote = SPLIT_LOG.length && o.some(r => r.cls0 != null) ? "（分割後: " + [...new Set(o.map(r => r.cls))].sort().map(nm => nm + " " + o.filter(r => r.cls === nm).length + "名").join("／") + "）" : "";
+    rows.push(`<tr><td>${esc(c || "(クラスなし)")}${esc(splitNote)}</td><td class="num">${i.length}</td><td class="num">${o.length}</td><td class="${ok ? "ok" : "ng"}">${ok ? "OK" : "NG"}</td><td>${esc(why.join("／"))}</td></tr>`);
   }
   const v = document.getElementById("verify");
   v.innerHTML = `<div><b>検証結果：</b><span class="${allOk ? "ok" : "ng"}">${allOk ? "OK ― 入力の全員が同じクラスで出力に載っており、各クラスのスタート枠も入力と一致しています" : "NG ― 不一致があります"}</span>　<span class="small">（入力 ${INPUT.length} 名／出力 ${ROWS.length} 名／${classes.length} クラス）</span></div>` +
@@ -756,7 +835,7 @@ function csvLine(arr){ return arr.map(v => { v = String(v ?? ""); return /[",\r\
 function stem(){ return (SRC.name || "startlist").replace(/\.[^.]+$/, ""); }
 function downloadChanges(){
   const h = HIST[HISTIDX]; if (!h) return;
-  const lines = [csvLine(["# 大会名", document.getElementById("evname").value, "seed", h.seed, "抽選", h.lottery ? "あり" : "なし", "連続ペア", `${BASE_PAIRS}→${h.pairs}`, "時刻変更", h.moved])];
+  const lines = [csvLine(["# 大会名", document.getElementById("evname").value, "seed", h.seed, "抽選", h.lottery ? "あり" : "なし", "クラス分割", SPLIT_LOG.join("、") || "なし", "連続ペア", `${BASE_PAIRS}→${h.pairs}`, "時刻変更", h.moved])];
   lines.push(csvLine(["クラス","No","氏名","所属","旧スタート","新スタート"]));
   h.changes.slice().sort((a, b) => a.cls.localeCompare(b.cls, "ja", {numeric: true}) || (a.pos ?? 0) - (b.pos ?? 0)).forEach(c => lines.push(csvLine([c.cls, c.no, c.name, c.club, c.old, c.new_])));
   dl(stem() + "_changes.csv", lines.join("\r\n"), "text/csv"); ga("download", "changes");
