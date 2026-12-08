@@ -55,6 +55,8 @@ td.club .dict{color:var(--green-dark);font-weight:bold}
 tr.moved td.time,tr.moved td.seq{color:var(--blue)}
 tr.moved td.time .old{font-weight:normal;font-size:11px}
 td.num{text-align:right}
+.seedtag{display:inline-block;background:var(--accent);color:#fff;font-size:10px;font-weight:bold;padding:0 4px;border-radius:3px;margin-left:3px}
+tr.dup .seedtag{background:var(--red)}
 td.note{white-space:normal;word-break:break-all;font-size:11px;color:#444;min-width:16em}
 table.hasnote{width:100%}
 .hist td,.hist th{font-size:12px;padding:2px 8px}
@@ -97,6 +99,7 @@ table.hasnote{width:100%}
     <label>スタート時刻 <select id="m_time"></select></label>
     <label>No <select id="m_no"></select></label>
     <label>レーン <select id="m_course"></select></label>
+    <label>シード <select id="m_seed"></select></label>
     <button onclick="applyMap()">この対応で読み込む</button>
   </div>
 </div>
@@ -118,6 +121,11 @@ table.hasnote{width:100%}
     <button id="btnDlCsv" onclick="downloadChanges()" disabled>変更一覧 CSV をダウンロード</button>
     <button id="btnDlList" onclick="downloadList()" disabled>並べ替え後リスト CSV をダウンロード（JOY・Mulka2 形式入力時は Startlist.csv）</button>
     <button onclick="window.print()">印刷</button>
+  </div>
+  <div id="seedPanel" class="row" style="margin-top:6px;align-items:flex-start">
+    <div style="flex-basis:100%"><b>シード指定：</b><span id="seedInfo" class="small"></span></div>
+    <div class="small" style="flex-basis:100%">シード選手は各クラスの最終スタート側の枠に入れます。時刻のあるリストでは「最終スタートから n 分前まで m 分間隔」で既存の枠から選びます（最大4クラス。指定のないクラスは末尾の枠）。抽選はシード／一般で別々に行い、同一所属の調整はまず一般の人だけ、解消しなければシードの人だけを動かします。</div>
+    <div class="row" id="seedRows"></div>
   </div>
   <details style="margin-top:6px">
     <summary>判定の設定（除外語・同一視する所属）</summary>
@@ -243,12 +251,15 @@ function mulberry32(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; let t
 // ============================================================
 function conflicts(order, keys){ let c = 0; for (let i = 0; i + 1 < order.length; i++) if (inter(keys[order[i]], keys[order[i+1]])) c++; return c; }
 function inter(a, b){ for (const k of a) if (b.has(k)) return true; return false; }
-function solveClass(people, iters, rng){
+// people: 枠順に並んだ人の配列。movable: 枠ごとに「入れ替えてよいか」（省略時は全部可）。
+// 入れ替えは movable どうしの枠の間でだけ行う（シード枠と一般枠が混ざらないようにする）
+function solveClass(people, iters, rng, movable){
   const n = people.length, keys = people.map(p => new Set(Object.keys(p._clubs)));
+  const mv = movable || Array(n).fill(true), mvIdx = [...Array(n).keys()].filter(i => mv[i]);
   let order = [...Array(n).keys()];
   const base = conflicts(order, keys);
-  if (base === 0 || n < 3) return [order, base];
-  const cost = o => { let mv = 0; for (let i = 0; i < n; i++) if (o[i] !== i) mv++; return conflicts(o, keys)*1000 + mv; };
+  if (base === 0 || n < 3 || mvIdx.length < 2) return [order, base];
+  const cost = o => { let m = 0; for (let i = 0; i < n; i++) if (o[i] !== i) m++; return conflicts(o, keys)*1000 + m; };
   // 1) 貪欲修復
   let improved = true;
   while (improved){
@@ -256,9 +267,10 @@ function solveClass(people, iters, rng){
     for (let i = 0; i + 1 < n; i++){
       if (!inter(keys[order[i]], keys[order[i+1]])) continue;
       let best = null; const cur = cost(order);
-      for (let j = 0; j < n; j++){
+      for (const j of mvIdx){
         if (j === i || j === i+1) continue;
         for (const k of [i+1, i]){
+          if (!mv[k]) continue;
           const o = order.slice(); [o[k], o[j]] = [o[j], o[k]];
           const c = cost(o);
           if (c < cur && (best === null || c < best[0])) best = [c, o];
@@ -272,7 +284,8 @@ function solveClass(people, iters, rng){
   for (let t = 0; t < iters; t++){
     if (bestC < 1000) break;
     const T = T0*(1 - t/iters) + 1e-3;
-    let i = Math.floor(rng()*n), j = Math.floor(rng()*(n-1)); if (j >= i) j++;
+    const a = Math.floor(rng()*mvIdx.length); let b = Math.floor(rng()*(mvIdx.length-1)); if (b >= a) b++;
+    const i = mvIdx[a], j = mvIdx[b];
     const o = order.slice(); [o[i], o[j]] = [o[j], o[i]];
     const c = cost(o);
     if (c <= cur || rng() < Math.exp((cur - c)/T)){ order = o; cur = c; if (c < bestC){ bestO = o.slice(); bestC = c; } }
@@ -283,12 +296,62 @@ function solveClass(people, iters, rng){
   while (improved){
     improved = false; const c0 = conflicts(order, keys);
     for (let i = 0; i < n; i++){
-      if (order[i] === i) continue;
-      const j = order.indexOf(i), o = order.slice(); [o[i], o[j]] = [o[j], o[i]];
+      if (order[i] === i || !mv[i]) continue;
+      const j = order.indexOf(i); if (!mv[j]) continue;
+      const o = order.slice(); [o[i], o[j]] = [o[j], o[i]];
       if (conflicts(o, keys) <= c0){ order = o; improved = true; break; }
     }
   }
   return [order, conflicts(order, keys)];
+}
+// ---------- シード選手 ----------
+// 入力ファイルの seed 列（seed／○ など）で指定された人を r.seeded=true にしてある。
+// シード枠は「最終スタートから n 分前まで m 分間隔」の指定（クラス別、最大4つ）から、既存の枠（時刻）の中で選ぶ。
+// 枠の集合は変えない（新しい時刻は作らない）。指定がないクラス、時刻のないリストでは、クラス末尾のシード人数分の枠を使う。
+let SEED_NOTES = [];
+const SEED_RE = /^(seed|シード|○|◯|〇|o|ｏ|1|１|yes|y)$/i;
+function isSeedMark(v){ return SEED_RE.test(String(v ?? "").trim()); }
+function seedConfig(){
+  const cfg = {};
+  for (let i = 1; i <= 4; i++){
+    const c = (document.getElementById("sc_cls" + i)?.value || "").trim();
+    const back = +document.getElementById("sc_back" + i)?.value, gap = +document.getElementById("sc_gap" + i)?.value;
+    if (c && back > 0 && gap > 0) cfg[c] = {back, gap};
+  }
+  return cfg;
+}
+function seedSlotPositions(cls, slots, nSeed){
+  const n = slots.length, cfg = seedConfig()[cls];
+  const mins = slots.map(toMin);
+  const timed = mins.every(m => m !== null) && n > 0;
+  if (!timed || !cfg){
+    if (!timed && cfg) SEED_NOTES.push(`${cls}：スタート時刻がないため、分の指定は使わずクラス末尾の ${nSeed} 枠をシード枠にしました`);
+    return [...Array(n).keys()].slice(n - nSeed);          // 末尾 nSeed 枠
+  }
+  const last = Math.max(...mins), lo = last - cfg.back;
+  const byTimeDesc = [...Array(n).keys()].sort((a, b) => mins[b] - mins[a] || b - a);
+  const window = byTimeDesc.filter(i => mins[i] >= lo);
+  const picked = []; let prev = null;
+  for (const i of window){ if (prev === null || prev - mins[i] >= cfg.gap){ picked.push(i); prev = mins[i]; } if (picked.length >= nSeed) break; }
+  if (picked.length < nSeed){
+    const rest = byTimeDesc.filter(i => !picked.includes(i));
+    while (picked.length < nSeed && rest.length) picked.push(rest.shift());
+    SEED_NOTES.push(`${cls}：最終スタートから ${cfg.back} 分前まで ${cfg.gap} 分間隔では ${nSeed} 名分の枠が足りないため、間隔を詰めて末尾側の枠を使いました`);
+  }
+  return picked.sort((a, b) => a - b);
+}
+function buildSeedPanel(){
+  const classes = [...new Set(ROWS.map(r => r.cls || ""))].sort((a, b) => a.localeCompare(b, "ja", {numeric: true}));
+  const withSeed = classes.filter(c => ROWS.some(r => r.cls === c && r.seeded));
+  const box = document.getElementById("seedPanel");
+  const nSeed = ROWS.filter(r => r.seeded).length;
+  document.getElementById("seedInfo").textContent = !ROWS.length ? "（ファイルを読み込むとクラスを選べます。入力ファイルの seed 列に seed または ○ を書いた人がシード選手になります）" : nSeed ? `シード選手 ${nSeed} 名（${withSeed.map(c => c + " " + ROWS.filter(r => r.cls === c && r.seeded).length + "名").join("、")}）` : "シード選手なし（入力ファイルの seed 列に seed または ○ を書くと指定できます）";
+  for (let i = 1; i <= 4; i++){
+    const sel = document.getElementById("sc_cls" + i); const cur = sel.value; sel.innerHTML = '<option value="">（クラス）</option>';
+    classes.forEach(c => { const o = document.createElement("option"); o.value = c; o.textContent = c + (withSeed.includes(c) ? " ★" : ""); sel.appendChild(o); });
+    sel.value = cur && classes.includes(cur) ? cur : (withSeed[i - 1] || "");
+  }
+  box.style.display = "";
 }
 function attachClubs(rows){ rows.forEach((r, i) => { r._i = i; r._clubs = clubsOf(r.club); }); }
 function markPairs(rows){
@@ -313,13 +376,34 @@ function reorder(rows, seed, iters, lottery){
   // スタート時刻が未設定の行は、ファイル内の並び順をスタート順とみなして枠を割り当てる
   rows.forEach(r => (by[r.cls || ""] = by[r.cls || ""] || []).push(r));
   const changes = [];
+  SEED_NOTES = [];
+  const shuffle = a => { for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(rng() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   for (const cls of Object.keys(by).sort()){
-    const rs = by[cls].sort(cmpKey), slots = rs.map(r => r.time);
+    const rs0 = by[cls].sort(cmpKey), slots = rs0.map(r => r.time);
     const lab = (t, i) => t || `${i+1}番目`;
-    const origPos = new Map(rs.map((r, i) => [r, i]));   // 入力での枠位置（変更の判定・旧表示はこれを基準にする）
-    // 抽選：枠に入れる前に、クラス内の人の並びを無作為に（seed 固定）シャッフルしてから調整する
-    if (lottery){ for (let i = rs.length - 1; i > 0; i--){ const j = Math.floor(rng() * (i + 1)); [rs[i], rs[j]] = [rs[j], rs[i]]; } }
-    const [order] = solveClass(rs, iters, rng);
+    const origPos = new Map(rs0.map((r, i) => [r, i]));   // 入力での枠位置（変更の判定・旧表示はこれを基準にする）
+    const seeded = rs0.filter(r => r.seeded), others = rs0.filter(r => !r.seeded);
+    let rs, order;
+    if (!seeded.length){
+      // シードなし：抽選なら全員をシャッフルしてから調整
+      rs = lottery ? shuffle(rs0.slice()) : rs0.slice();
+      [order] = solveClass(rs, iters, rng);
+    } else {
+      // シードあり：シード枠（クラス末尾側）を決め、シード／一般それぞれで抽選し、まず一般だけ、残れば シードだけ を動かして調整
+      const seedPos = seedSlotPositions(cls, slots, seeded.length);
+      const isSeedPos = Array(slots.length).fill(false); seedPos.forEach(i => { isSeedPos[i] = true; });
+      const sList = lottery ? shuffle(seeded.slice()) : seeded.slice(), oList = lottery ? shuffle(others.slice()) : others.slice();
+      rs = []; let si = 0, oi = 0;
+      for (let i = 0; i < slots.length; i++) rs.push(isSeedPos[i] ? sList[si++] : oList[oi++]);
+      let c;
+      [order, c] = solveClass(rs, iters, rng, isSeedPos.map(x => !x));          // ① 一般の人だけ動かす
+      if (c > 0){
+        const rs2 = order.map(i => rs[i]);
+        let o2; [o2, c] = solveClass(rs2, iters, rng, isSeedPos.slice());         // ② それでも残れば、シードの人だけ動かす
+        if (c > 0){ const rs3 = o2.map(i => rs2[i]); let o3; [o3, c] = solveClass(rs3, iters, rng, isSeedPos.map(x => !x)); o2 = o3.map(i => o2[i]); }  // ③ もう一度一般だけ
+        order = o2.map(i => order[i]);
+      }
+    }
     order.forEach((pi, si) => { const r = rs[pi], p0 = origPos.get(r); r.seq = si;
       if (p0 !== si && (slots[si] !== r.time || !r.time)){ changes.push({cls, no: r.no, name: r.name, club: canonClub(r.club), old: lab(r.time, p0), new_: lab(slots[si], si), pos: si}); r.oldtime = lab(r.time, p0); r.moved = true; r.time = slots[si]; } });
   }
@@ -340,6 +424,8 @@ drop.ondragleave = () => drop.classList.remove("over");
 drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]); };
 fileInput.onchange = () => { if (fileInput.files[0]) loadFile(fileInput.files[0]); fileInput.value = ""; };
 document.getElementById("ignore").value = DEFAULT_IGNORE;
+document.getElementById("seedRows").innerHTML = [1,2,3,4].map(i => `<label><select id="sc_cls${i}"><option value="">（クラス）</option></select> 最終スタートから <input type="number" id="sc_back${i}" min="1" style="width:56px"> 分前まで <input type="number" id="sc_gap${i}" min="1" style="width:48px"> 分間隔</label>`).join("");
+buildSeedPanel();
 document.getElementById("useDict").addEventListener("change", () => { if (ROWS.length) runCheck(); });
 (function(){ const n = Object.keys(CLUB_DICT.display).length; document.getElementById("dictInfo").textContent = n ? `（${n} 件、${CLUB_DICT.since} 以後の実績データから）` : "（辞書は未埋め込み）"; })();
 // 同一視欄の既定値：埋め込み辞書の別名を「正表記=別表記=…」の行にする（利用者が編集できる）
@@ -389,7 +475,7 @@ async function loadFile(f){
     if (!m){ setInfo("HTML 内に DATA が見つかりません"); return; }
     let data; try { data = JSON.parse(m[1]); } catch(e){ setInfo("DATA の JSON を読めません: " + e.message); return; }
     SRC = {kind: "html", html: text, m, data, name: f.name};
-    setRows(data.rows.map(r => Object.assign({}, r)));
+    setRows(data.rows.map(r => Object.assign({}, r, {seeded: isSeedMark(r.seed)})));
     document.getElementById("evname").value = (data.title || "").replace(/スタートリスト.*$/, "").trim();
     setInfo(`${f.name}：${ROWS.length} 名（HTML 形式）`);
   } else if (isMulka(text)){
@@ -427,12 +513,14 @@ function isMulka(text){
 function loadMulka(name, text){
   const recs = parseCSV(text);
   const hdr = recs[0], idx = mulkaHeaderIndex(hdr);
+  const seedCol = hdr.findIndex(h => /^(seed|シード)$/i.test((h || "").trim()));
   const g = (rec, k) => idx[k] >= 0 ? (rec[idx[k]] || "").trim() : "";
   const rows = [];
   recs.slice(1).forEach((rec, ri) => {
     if (!rec.some(x => x && x.trim())) return;
     rows.push({seqno: ri + 1, no: g(rec, "スタートナンバー"), cls: g(rec, "クラス"), course: "", name: g(rec, "氏名１"), kana: g(rec, "氏名2"),
-               club: g(rec, "所属"), time: g(rec, "スタート時刻"), card: g(rec, "カード番号"), cardnote: g(rec, "カード備考"), regno: g(rec, "競技者登録番号"), _rec: rec});
+               club: g(rec, "所属"), time: g(rec, "スタート時刻"), card: g(rec, "カード番号"), cardnote: g(rec, "カード備考"), regno: g(rec, "競技者登録番号"),
+               seeded: seedCol >= 0 && isSeedMark(rec[seedCol]), _rec: rec});
   });
   SRC = {kind: "mulka", name, header: hdr, idx};
   document.getElementById("evname").value = name.replace(/\.[^.]+$/, "");
@@ -456,6 +544,7 @@ function loadJoy(name, text){
   if (missing.length){ setInfo("JOY エントリーリストに列が見つかりません: " + missing.join("、")); return; }
   // 「氏名1」が複数ある（リレー等の2人目以降）場合は、人ごとに1行にする
   const nameCols = hdr.map((h, i) => h === "氏名1" ? i : -1).filter(i => i >= 0);
+  const seedCol = hdr.findIndex(h => /^(seed|シード)$/i.test(h));
   const rows = [];
   // 各人ブロック（氏名1 から次の 氏名1 の手前まで）の中で カード番号・登録番号 の列を探す
   const blockCol = (nc, label) => { const end = nameCols.find(i => i > nc) ?? hdr.length; for (let i = nc; i < end; i++) if (hdr[i] === label) return i; return -1; };
@@ -467,7 +556,8 @@ function loadJoy(name, text){
       const ci = blockCol(nc, "カード番号"), gi = blockCol(nc, "登録番号");
       rows.push({seqno: ri + 1, no: (rec[col["申込ID"]] || "").trim(), cls, course: "", name: nm, kana: (rec[nc + 1] || "").trim(),
                  club: (rec[col["所属"]] || "").trim(), time: "", note: (rec[col["その他連絡事項"]] || "").trim(),
-                 card: ci >= 0 ? (rec[ci] || "").trim() : "", regno: gi >= 0 ? (rec[gi] || "").trim() : ""});
+                 card: ci >= 0 ? (rec[ci] || "").trim() : "", regno: gi >= 0 ? (rec[gi] || "").trim() : "",
+                 seeded: seedCol >= 0 && isSeedMark(rec[seedCol])});
     }
   });
   SRC = {kind: "joy", name, header: hdr, col};
@@ -491,7 +581,7 @@ function parseCSV(text, sep){
   return rows;
 }
 function buildMap(header){
-  const guess = {cls: /クラス|^cls$|class/i, name: /氏名|名前|^name$/i, club: /所属|クラブ|club/i, time: /スタート|時刻|^time$|start/i, no: /^no\.?$|ゼッケン|番号|bib/i, course: /レーン|コース|course/i};
+  const guess = {cls: /クラス|^cls$|class/i, name: /氏名|名前|^name$/i, club: /所属|クラブ|club/i, time: /スタート|時刻|^time$|start/i, no: /^no\.?$|ゼッケン|番号|bib/i, course: /レーン|コース|course/i, seed: /^seed$|シード/i};
   for (const k in guess){
     const sel = document.getElementById("m_" + k); sel.innerHTML = '<option value="">（なし）</option>';
     header.forEach((h, idx) => { const o = document.createElement("option"); o.value = idx; o.textContent = h || `(列${idx+1})`; sel.appendChild(o); });
@@ -500,10 +590,10 @@ function buildMap(header){
 }
 function applyMap(){
   const g = k => { const v = document.getElementById("m_" + k).value; return v === "" ? null : +v; };
-  const mi = {cls: g("cls"), name: g("name"), club: g("club"), time: g("time"), no: g("no"), course: g("course")};
+  const mi = {cls: g("cls"), name: g("name"), club: g("club"), time: g("time"), no: g("no"), course: g("course"), seed: g("seed")};
   if (mi.cls === null || mi.name === null || mi.club === null || mi.time === null){ setInfo("クラス・氏名・所属・スタート時刻の列を指定してください"); return; }
   SRC.map = mi;
-  setRows(SRC.records.map((rec, ri) => ({seqno: ri + 1, no: mi.no === null ? "" : rec[mi.no] ?? "", cls: rec[mi.cls] ?? "", course: mi.course === null ? "" : rec[mi.course] ?? "", name: rec[mi.name] ?? "", club: rec[mi.club] ?? "", time: (rec[mi.time] ?? "").trim(), _rec: rec})));
+  setRows(SRC.records.map((rec, ri) => ({seqno: ri + 1, no: mi.no === null ? "" : rec[mi.no] ?? "", cls: rec[mi.cls] ?? "", course: mi.course === null ? "" : rec[mi.course] ?? "", name: rec[mi.name] ?? "", club: rec[mi.club] ?? "", time: (rec[mi.time] ?? "").trim(), seeded: mi.seed !== null && isSeedMark(rec[mi.seed]), _rec: rec})));
   document.getElementById("csvmap").style.display = "none";
   setInfo(`${SRC.name}：${ROWS.length} 名（CSV）`);
 }
@@ -514,6 +604,7 @@ function setRows(rows){
   document.getElementById("verify").style.display = "none";
   // 検証用に入力時点の内容（クラス・氏名・時刻の集合）を控えておく
   INPUT = ROWS.map(r => ({seqno: r.seqno, name: r.name, cls: r.cls || "", time: r.time}));
+  buildSeedPanel();
   ["btnNext","btnPrev","btnReset","btnDlHtml","btnDlCsv","btnDlList"].forEach(id => document.getElementById(id).disabled = true);
   document.getElementById("histwrap").style.display = "none";
   runCheck();
@@ -570,7 +661,8 @@ function showResult(entry, pairs){
   if (!pairs){ ROWS.forEach((r, i) => { r.time = entry.snap[i].time; r.moved = entry.snap[i].moved; r.oldtime = entry.snap[i].oldtime; }); pairs = markPairs(ROWS); }
   document.getElementById("seed").value = entry.seed;
   render(pairs);
-  document.getElementById("status").innerHTML = `seed <span class="stat">${entry.seed}</span>（${entry.lottery ? "抽選あり" : "抽選なし・入力順を基準"}）：連続ペア <span class="stat">${BASE_PAIRS}</span> 組 → <span class="stat">${entry.pairs}</span> 組／時刻変更 <span class="stat">${entry.moved}</span> 名／全 ${ROWS.length} 名`;
+  const nS = ROWS.filter(r => r.seeded).length;
+  document.getElementById("status").innerHTML = (nS ? `シード ${nS} 名${SEED_NOTES.length ? "（" + SEED_NOTES.join("／") + "）" : ""}　` : "") + `seed <span class="stat">${entry.seed}</span>（${entry.lottery ? "抽選あり" : "抽選なし・入力順を基準"}）：連続ペア <span class="stat">${BASE_PAIRS}</span> 組 → <span class="stat">${entry.pairs}</span> 組／時刻変更 <span class="stat">${entry.moved}</span> 名／全 ${ROWS.length} 名`;
   renderHist();
   document.getElementById("histwrap").style.display = "";
   document.getElementById("btnNext").disabled = false;
@@ -640,7 +732,7 @@ function render(pairs){
       const kl = [r.dup ? "dup" : "", r.moved ? "moved" : ""].filter(Boolean).join(" ");
       const bg = r._pos % 2 === 0 ? ` style="background:${col.stripe}"` : "";
       parts.push(`<tr${kl ? ` class="${kl}"` : ""}${bg}>` + cols.map(([k]) => {
-        if (k === "pos") return `<td class="num">${r._pos}</td>`;
+        if (k === "pos") return `<td class="num">${r._pos}${r.seeded ? ' <span class="seedtag">S</span>' : ""}</td>`;
         if (k === "time") return `<td class="time">${esc(r.time)}${r.moved && r.time0 ? ` <span class="old">(旧 ${esc(r.oldtime)})</span>` : ""}</td>`;
         if (k === "club"){
           const al = aliasNote(r.club);
