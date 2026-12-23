@@ -46,10 +46,10 @@ td.coloff{padding:0}
 .colsub{font-weight:normal;font-size:11px;margin-left:6px}
 button:disabled{opacity:.45;cursor:default}
 button:hover:not(:disabled){filter:brightness(.95)}
-#drop,#drop2{border:2px dashed var(--lime-deep);border-radius:8px;padding:16px;text-align:center;background:#fff;cursor:pointer}
+#drop,#drop2,#drop3{border:2px dashed var(--lime-deep);border-radius:8px;padding:16px;text-align:center;background:#fff;cursor:pointer}
 #stTable td,#stTable th{font-size:12px;padding:2px 10px}
 #stTable tr.ovl td{color:var(--red);font-weight:bold}
-#drop.over,#drop2.over{background:#f3fae6;border-color:var(--accent)}
+#drop.over,#drop2.over,#drop3.over{background:#f3fae6;border-color:var(--accent)}
 details summary{cursor:pointer;font-weight:bold;color:var(--green-dark)}
 .status{font-size:12px;color:var(--muted);margin:4px 0}
 .stat{font-weight:bold}
@@ -114,6 +114,14 @@ table.hasnote{width:100%}
     <label title="同じコースを使うクラスを通して、スタート時刻の早い順に 1, 2, 3… と付けます。コースはスタート時刻設定ファイルから取ります"><input type="radio" name="noMode" value="course" disabled> コース内連番</label>
     <label title="例：1番コースの 12:34 スタート → 1234、11番コースの 12:34 スタート → 11234。スタート時刻設定ファイルが必要です"><input type="radio" name="noMode" value="coursetime" disabled> コース番号＋時刻下３桁</label>
   </div>
+  <div id="drop3" style="margin-top:8px;padding:10px">レンタルカード番号ファイル（CSV、省略可）をここへドロップ、またはクリックして選択<br>
+    <span class="small">1行に「管理番号, カード番号」（例 001,7201001）。管理番号のないカードは、カード番号だけを1列で書きます（その場合、管理番号は空欄で出力します）。メモの列は読みません。見出し行はあってもなくてもかまいません。</span>
+    <input type="file" id="file3" accept=".csv,.txt" style="display:none"></div>
+  <div class="row" style="margin-top:8px"><span id="rcinfo" class="status">レンタルカード番号ファイル：未読込</span> <button type="button" id="btnRcClear" onclick="clearRentalFile()" style="display:none">レンタルカード番号ファイルを外す</button></div>
+  <div class="row" style="margin-top:4px">
+    <label title="並べ替えたあとの書き出し順（クラス順、クラスの中はスタート順）で、カード番号が空欄の人に、ファイルの上の行から順にレンタルカードを割り当てます。カード番号にレンタルカードの番号、管理番号にファイルの管理番号（ファイルになければ空欄）を入れ、カード備考は空欄にします"><input type="checkbox" id="setRental" disabled> レンタルカードの割り当てを行う</label>
+    <span id="rcResult" class="small"></span>
+  </div>
   <div id="csvmap" class="row" style="display:none">
     <b>CSV の列の対応：</b>
     <label>クラス <select id="m_cls"></select></label>
@@ -144,7 +152,7 @@ table.hasnote{width:100%}
     <button id="btnDlCsv" onclick="downloadChanges()" disabled>変更一覧 CSV をダウンロード</button>
     <button id="btnDlList" onclick="downloadList()" disabled>並べ替え後リスト CSV をダウンロード（JOY・Mulka2 形式入力時は Mulka2 取り込み用の startlist_…csv）</button>
     <button onclick="window.print()">印刷</button>
-    <button type="button" onclick="saveSettings()" title="いまの設定（大会名、seed、抽選、分割、シード指定、スタート時刻設定ファイルの内容、スタートナンバーの方法、表示する列、判定の設定）をファイルに保存します。エントリーリストなどの入力ファイルは含みません">設定を保存する</button>
+    <button type="button" onclick="saveSettings()" title="いまの設定（大会名、seed、抽選、分割、シード指定、スタート時刻設定ファイルの内容、スタートナンバーの方法、レンタルカード番号ファイルの内容、表示する列、判定の設定）をファイルに保存します。エントリーリストなどの入力ファイルは含みません">設定を保存する</button>
     <button type="button" onclick="document.getElementById('cfgFile').click()" title="「設定を保存する」で保存したファイルを読み込んで、設定を元に戻します">設定を読み込む</button>
     <input type="file" id="cfgFile" accept=".json,.txt" style="display:none">
     <span id="cfgInfo" class="small"></span>
@@ -646,8 +654,8 @@ async function loadFile(f){
 // 1行目が「クラス,スタートナンバー,氏名１,氏名2,所属,スタート時刻,カード番号,カード備考,競技者登録番号」
 // 氏名１の「１」は全角・半角どちらも可。出力は同じ列構成で、スタート時刻だけ並べ替え後の値にする
 const MULKA_COLS = ["クラス", "スタートナンバー", "氏名１", "氏名2", "所属", "スタート時刻", "カード番号", "カード備考", "競技者登録番号"];
-// 見出しは、旧形式（氏名１・所属・カード番号・カード備考・seed・連絡事項）と、
-// 新形式（氏名1・所属1・Ｅカード番号・Ｅカード管理・備考）の両方を受け付ける。全角／半角の英数字は区別しない
+// 見出しは、いまの形式（氏名１・所属１・カード番号・カード備考・管理番号・備考）のほか、
+// 以前の形式（所属・seed・連絡事項の列がある形、Ｅカード番号・Ｅカード管理の形）も受け付ける。全角／半角の英数字は区別しない
 const MULKA_ALIAS = {"所属": ["所属1"], "カード番号": ["Eカード番号"], "カード備考": ["Eカード管理"]};
 function mulkaHeaderIndex(hdr){
   const n = h => String(h ?? "").trim().normalize("NFKC");
@@ -668,6 +676,7 @@ function loadMulka(name, text){
   const noteCol = hdr.findIndex(h => (h || "").trim() === "連絡事項");      // 旧形式の startlist の「連絡事項」列
   // 新形式の「備考」列：【seed】（シード選手のみ）＋ "|" ＋ その他連絡事項（あるときのみ）
   const bikoCol = hdr.findIndex(h => (h || "").trim() === "備考");
+  const mgmtCol = hdr.findIndex(h => (h || "").trim() === "管理番号");      // レンタル SI カードの管理番号（手で入れたものを引き継ぐ）
   const biko = rec => { let v = bikoCol >= 0 ? (rec[bikoCol] || "").trim() : "", seeded = false; if (v.startsWith(SEED_TAG)){ seeded = true; v = v.slice(SEED_TAG.length); } return {seeded, note: v.startsWith("|") ? v.slice(1) : v}; };
   HAS_SEED_COL = seedCol >= 0 || bikoCol >= 0;
   const g = (rec, k) => idx[k] >= 0 ? (rec[idx[k]] || "").trim() : "";
@@ -675,7 +684,7 @@ function loadMulka(name, text){
   recs.slice(1).forEach((rec, ri) => {
     if (!rec.some(x => x && x.trim())) return;
     rows.push({seqno: ri + 1, no: g(rec, "スタートナンバー"), cls: g(rec, "クラス"), course: "", name: g(rec, "氏名１"), kana: g(rec, "氏名2"),
-               club: g(rec, "所属"), time: g(rec, "スタート時刻"), card: g(rec, "カード番号"), cardnote: g(rec, "カード備考"), regno: g(rec, "競技者登録番号"),
+               club: g(rec, "所属"), time: g(rec, "スタート時刻"), card: g(rec, "カード番号"), cardnote: g(rec, "カード備考"), mgmt: mgmtCol >= 0 ? (rec[mgmtCol] || "").trim() : "", regno: g(rec, "競技者登録番号"),
                note: cleanNote(noteCol >= 0 ? rec[noteCol] : biko(rec).note),
                seeded: (seedCol >= 0 && isSeedMark(rec[seedCol])) || biko(rec).seeded, _rec: rec});
   });
@@ -719,7 +728,7 @@ function loadJoy(name, text){
       const ci = blockCol(nc, "カード番号"), gi = blockCol(nc, "登録番号");
       rows.push({seqno: ri + 1, no: (rec[col["申込ID"]] || "").trim(), cls, course: "", name: nm, kana: (rec[nc + 1] || "").trim(),
                  club: (rec[col["所属"]] || "").trim(), time: "", note: cleanNote(rec[col["その他連絡事項"]]),
-                 card: ci >= 0 ? (rec[ci] || "").trim() : "", regno: gi >= 0 ? (rec[gi] || "").trim() : "",
+                 card: ci >= 0 ? (rec[ci] || "").trim() : "", cardnote: ci >= 0 && (rec[ci] || "").trim() ? MY_CARD : "", regno: gi >= 0 ? (rec[gi] || "").trim() : "",
                  seeded: seedCol >= 0 && isSeedMark(rec[seedCol])});
     }
   });
@@ -891,7 +900,7 @@ function renderHist(){
 const DEF = {M:{stripe:"#eaf5fc", title:"#b9dcf2"}, W:{stripe:"#fdeaf7", title:"#f3b9e2"}, O:{stripe:"#f2f2f2", title:"#d5d5d5"}};
 function colorsOf(g){ const c = (g||"").charAt(0).toUpperCase(); return DEF[c === "M" || c === "W" ? c : "O"]; }
 // 一覧の見出しで表示を選べる列（初回はすべて表示）。old＝スタート欄の旧情報（並べ替え前の順番・時刻）
-const COLSHOW = {pos: true, sno: true, time: true, old: true, card: true, cardnote: true, stLane: true, stCourse: true, seqno: true, note: true};
+const COLSHOW = {pos: true, sno: true, time: true, old: true, card: true, cardnote: true, mgmt: true, stLane: true, stCourse: true, seqno: true, note: true};
 const COLKEY = {course: "stLane"};      // HTML 入力の「レーン」列は、レーンのチェックに従う
 function rerender(){ if (ROWS.length){ const h = HIST[HISTIDX]; if (h) showResult(h); else runCheck(); } }
 function toggleCol(key, v){ COLSHOW[key] = !!v; rerender(); }
@@ -901,9 +910,9 @@ function noteOut(){ return COLSHOW.note !== false && ROWS.some(r => r.note); }
 const COLS = [["pos","順"],["sno","スタートNo"],["time","スタート"],["name","氏名"],["club","所属"],["card","カード番号"],["cardnote","カード備考"]];
 function render(pairs){
   const hasCourse = ROWS.some(r => r.course), noteAvail = ROWS.some(r => r.note), hasNote = noteAvail && COLSHOW.note;
-  NO_INFO = startNoInfo();
-  const hasSt = ROWS.some(r => r.stCourse !== undefined);
-  const cols = COLS.concat(hasSt ? [["stLane","レーン"],["stCourse","コース"]] : [], hasCourse ? [["course","レーン"]] : [], [["seqno","SEQ"]], noteAvail ? [["note","連絡事項"]] : []);
+  NO_INFO = startNoInfo(); RENT_INFO = rentalInfo(); showRentalResult();
+  const hasSt = ROWS.some(r => r.stCourse !== undefined), hasMgmt = RENT_INFO.map.size > 0 || ROWS.some(r => r.mgmt);
+  const cols = COLS.concat(hasMgmt ? [["mgmt","管理番号"]] : [], hasSt ? [["stLane","レーン"],["stCourse","コース"]] : [], hasCourse ? [["course","レーン"]] : [], [["seqno","SEQ"]], noteAvail ? [["note","連絡事項"]] : []);
   // スタートNo：設定するときはその番号。設定しないときは入力の番号（JOY のエントリーリストは申込IDなので出さない）。書き出す startlist と同じ値
   const snoOf = r => SRC.kind === "mulka" || SRC.kind === "joy" ? (NO_INFO.map ? (NO_INFO.map.get(r) ?? "") : (SRC.kind === "mulka" ? r.no : "")) : r.no;
   // 見出しのチェックで、列ごとに表示する／しないを選ぶ（氏名・所属は常に表示）。チェックを外した列は見出しだけ残し、印刷には出さない
@@ -931,6 +940,7 @@ function render(pairs){
         }
         if (k === "note") return `<td class="note">${esc(r.note)}</td>`;
         if (k === "sno") return `<td class="num">${esc(snoOf(r))}</td>`;
+        if (k === "card" || k === "cardnote" || k === "mgmt"){ const c = cardOf(r); return `<td class="${k === "cardnote" ? "" : "num"}">${esc(c[k])}</td>`; }
         return `<td class="${k === "card" ? "num" : k === "seqno" ? "num seq" : ""}">${esc(r[k])}</td>`;
       }).join("") + "</tr>");
     }
@@ -964,7 +974,12 @@ function kanaOut(kana, club){
   return nz(k).replace(/^\s+/, "").startsWith(JDOA_MARK) ? k : JDOA_MARK + k;
 }
 // Startlist の書き出し名：startlist_ggp_yyyymmdd_hhmm.csv（Plus 版は ggpp）。時刻は書き出した時点のもの
-const OUT_COLS = ["クラス", "スタートナンバー", "スタート時刻", "氏名1", "氏名2", "所属1", "所属2", "国名1", "国名2", "Ｅカード番号", "Ｅカード管理", "備考"];
+// 書き出す startlist の列（2026-12-24 変更）：スタートナンバーを先頭に。所属2・国名1・国名2 はなくす。
+// カード番号・カード備考・管理番号 の3列。スタート時刻は hh:mm:ss
+const OUT_COLS = ["スタートナンバー", "クラス", "スタート時刻", "氏名１", "氏名２", "所属１", "カード番号", "カード備考", "管理番号", "備考"];
+const MY_CARD = "マイカード";      // エントリーリストにカード番号がある人のカード備考
+// スタート時刻を hh:mm:ss にそろえる（空欄や読めないものはそのまま）
+function outTime(t){ const m = /^\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/.exec(t || ""); return m ? m[1].padStart(2, "0") + ":" + m[2] + ":" + (m[3] || "00") : (t || ""); }
 const GGP_TAG = "ggp";
 function startlistName(){
   const d = new Date(), p = n => String(n).padStart(2, "0");
@@ -975,15 +990,17 @@ function downloadList(){
   if (ov.length && !confirm("同じコース、または同じレーンで、同じ時刻のスタートがあります（" + ov.map(a => a.text.split("：")[0]).join("／") + "）。\nスタート時刻設定ファイルの誤りの可能性があります。このまま書き出しますか？")) return;
   const lines = [];
   if (SRC.kind === "mulka" || SRC.kind === "joy"){
-    // Mulka2 取り込み用スタートリスト。列は OUT_COLS のとおり（所属2・国名1・国名2 は空欄）。
+    // Mulka2 取り込み用スタートリスト。列は OUT_COLS のとおり。
+    // カード備考：JOY のエントリーリストでカード番号のある人は「マイカード」（読み込み時に設定）。管理番号：入力にあればそのまま、なければ空欄
     // スタートナンバー：設定する場合はその番号、しない場合は入力の番号（JOY エントリーでは空欄）
     // 備考：【seed】（シード選手のみ）＋ "|" ＋ その他連絡事項（連絡事項があり、見出しの「連絡事項」にチェックがあるときのみ）
     lines.push(csvLine(OUT_COLS));
-    const nos = startNoInfo().map, wantNote = noteOut();
+    const nos = startNoInfo().map, wantNote = noteOut(), rent = rentalInfo();
     ROWS.slice().sort((a, b) => (a.cls||"").localeCompare(b.cls||"", "ja", {numeric:true}) || cmpKey(a, b)).forEach(r => {
       const no = nos ? (nos.get(r) ?? "") : (SRC.kind === "mulka" ? r.no : "");
       const note = wantNote ? (r.note || "") : "";
-      lines.push(csvLine([r.cls, no, r.time || "", r.name, kanaOut(r.kana, r.club), canonClub(r.club), "", "", "", r.card || "", r.cardnote || "", (r.seeded ? SEED_TAG : "") + (note ? "|" + note : "")]));
+      const c = cardOf(r, rent);
+      lines.push(csvLine([no, r.cls, outTime(r.time), r.name, kanaOut(r.kana, r.club), canonClub(r.club), c.card, c.cardnote, c.mgmt, (r.seeded ? SEED_TAG : "") + (note ? "|" + note : "")]));
     });
     dl(startlistName(), lines.join("\r\n"), "text/csv"); ga("download", SRC.kind === "mulka" ? "mulka" : "joy2mulka"); return;
   } else if (SRC.kind === "csv"){
@@ -1027,6 +1044,8 @@ function patchRender(html){
 // 元の時刻は r._t0 に控え、設定を外すと元に戻す。分割するクラスは分割後の名前で設定ファイルに書く。
 let ST = null;                     // {name, list:[{cls,course,lane,start,order}], by:Map, hasSec, bad, dup}
 let START_ALERTS = [], NO_INFO = {map: null, alerts: []};
+let RC = null;                      // レンタルカード番号ファイル {name, list:[{mgmt, card}], bad, dup}
+let RENT_INFO = {map: new Map(), alerts: [], need: 0, used: 0, skipped: 0};
 function parseStartFile(name, text){
   const recs = parseCSV(text).filter(r => r.some(x => x && x.trim()));
   const list = [], by = new Map(), bad = [], dup = []; let hasSec = false;
@@ -1125,7 +1144,7 @@ function startNoInfo(){
   return {map, alerts};
 }
 function startAlertHtml(){
-  return [...START_ALERTS, ...NO_INFO.alerts].map(a => `<span style="color:${a.level === "warn" ? "#c00;font-weight:bold" : "#b36b00"}">※ ${esc(a.text)}</span><br>`).join("");
+  return [...START_ALERTS, ...NO_INFO.alerts, ...RENT_INFO.alerts].map(a => `<span style="color:${a.level === "warn" ? "#c00;font-weight:bold" : "#b36b00"}">※ ${esc(a.text)}</span><br>`).join("");
 }
 // 画面の状態（グレーアウト）をそろえる
 function updateStartUi(){
@@ -1167,6 +1186,81 @@ function clearStartFile(){ ST = null; updateStartUi(); if (ROWS.length) runCheck
   updateStartUi();
 }
 // ============================================================
+// レンタルカードの割り当て
+// ============================================================
+// レンタルカード番号ファイル（CSV）：1行に 管理番号, カード番号（3列目以降のメモは読まない）。カード番号だけの1列でもよい（管理番号は空欄になる）。
+// 「レンタルカードの割り当てを行う」がオンなら、書き出し順（クラス順、クラスの中はスタート順）で、カード番号が空欄の人に
+// ファイルの上の行から順に割り当てる。カード番号 ← レンタルカードの番号、管理番号 ← ファイルの管理番号、カード備考 ← 空欄。
+// すでに誰かのカード番号として使われている番号は飛ばす（二重に持たせないため）。割り当ては表示・書き出しのたびに計算する
+function parseRentalFile(name, text){
+  const recs = parseCSV(text).filter(r => r.some(x => x && x.trim()));
+  const list = [], seen = new Set(), bad = [], dup = [];
+  // 2列目に数字のある行が1つでもあれば「管理番号, カード番号」の形。なければ「カード番号」だけの形として、管理番号は空欄にする
+  // （管理番号は、サン・スーシ所有の SI カードに固有の番号。ほかのカードにはない）
+  const num = v => /^\d+$/.test(toHankakuDigits((v || "").trim()));
+  const twoCol = recs.some(r => num(r[1]));
+  recs.forEach((r, i) => {
+    const mgmt = twoCol ? (r[0] || "").trim() : "", card = toHankakuDigits((r[twoCol ? 1 : 0] || "").trim());
+    if (!/^\d+$/.test(card)){ if (i > 0) bad.push(i + 1); return; }      // 1行目がカード番号でなければ見出しとして読み飛ばす
+    if (seen.has(card)){ dup.push(card); return; }
+    seen.add(card); list.push({mgmt, card});
+  });
+  return {name, list, bad, dup, twoCol};
+}
+function rentalOn(){ return !!RC && document.getElementById("setRental").checked; }
+function rentalInfo(){
+  const info = {map: new Map(), alerts: [], need: 0, used: 0, skipped: 0};
+  if (!rentalOn() || !ROWS.length) return info;
+  const order = ROWS.slice().sort((a, b) => (a.cls||"").localeCompare(b.cls||"", "ja", {numeric:true}) || cmpKey(a, b));
+  const inUse = new Set(ROWS.map(r => toHankakuDigits(String(r.card || "").trim())).filter(Boolean));
+  const free = RC.list.filter(c => !inUse.has(c.card)); info.skipped = RC.list.length - free.length;
+  const target = order.filter(r => !String(r.card || "").trim()); info.need = target.length;
+  target.forEach((r, i) => { if (i < free.length) info.map.set(r, free[i]); });
+  info.used = info.map.size;
+  if (info.need > free.length) info.alerts.push({level: "warn", text: `レンタルカードが ${info.need - free.length} 枚足りません（カード番号が空欄の人 ${info.need} 名に対して、使えるカード ${free.length} 枚）。足りない ${info.need - free.length} 名はカード番号が空欄のままです`});
+  if (info.skipped) info.alerts.push({level: "caution", text: `レンタルカード番号ファイルのうち ${info.skipped} 枚は、すでにリストの誰かのカード番号として使われているので、割り当てから外しました`});
+  return info;
+}
+// その人のカード番号・カード備考・管理番号（割り当てがあればレンタルカード、なければ入力のまま）
+function cardOf(r, info){
+  const c = (info || RENT_INFO).map.get(r);
+  return c ? {card: c.card, cardnote: "", mgmt: c.mgmt} : {card: r.card || "", cardnote: r.cardnote || "", mgmt: r.mgmt || ""};
+}
+function showRentalResult(){
+  const el = document.getElementById("rcResult"), i = RENT_INFO;
+  el.textContent = !rentalOn() || !ROWS.length ? "" : `カード番号が空欄の ${i.need} 名のうち ${i.used} 名に割り当て（残り ${RC.list.length - i.skipped - i.used} 枚）`;
+}
+function updateRentalUi(){
+  const cb = document.getElementById("setRental"); cb.disabled = !RC; if (!RC) cb.checked = false;
+  const info = document.getElementById("rcinfo");
+  if (!RC) info.textContent = "レンタルカード番号ファイル：未読込";
+  else {
+    const notes = [];
+    if (RC.bad.length) notes.push(`読めなかった行：${RC.bad.slice(0, 10).join("、")}${RC.bad.length > 10 ? " ほか" : ""} 行目`);
+    if (RC.dup.length) notes.push(`同じカード番号が2回以上あります（最初の行を使います）：${[...new Set(RC.dup)].slice(0, 10).join("、")}`);
+    const withM = RC.list.filter(c => c.mgmt), noM = RC.list.length - withM.length;
+    const mText = !withM.length ? "管理番号なし。カード番号だけを設定します" : `管理番号 ${withM[0].mgmt}〜${withM[withM.length - 1].mgmt}` + (noM ? `、管理番号のない行 ${noM}` : "");
+    info.textContent = `${RC.name}：${RC.list.length} 枚（${mText}）` + (notes.length ? "　※" + notes.join("　※") : "");
+  }
+  document.getElementById("btnRcClear").style.display = RC ? "" : "none";
+}
+async function loadRentalFile(f){
+  const rc = parseRentalFile(f.name, decode(await f.arrayBuffer()));
+  if (!rc.list.length){ document.getElementById("rcinfo").textContent = `${f.name}：レンタルカード番号ファイルとして読めませんでした（1行に「管理番号, カード番号」、またはカード番号だけを書いてください）`; return; }
+  RC = rc; updateRentalUi(); rerender();      // 既定はオフのまま。チェックを入れると割り当てる
+}
+function clearRentalFile(){ RC = null; updateRentalUi(); rerender(); if (!ROWS.length) showRentalResult(); }
+{
+  const d = document.getElementById("drop3"), f = document.getElementById("file3");
+  d.onclick = () => f.click();
+  d.ondragover = e => { e.preventDefault(); d.classList.add("over"); };
+  d.ondragleave = () => d.classList.remove("over");
+  d.ondrop = e => { e.preventDefault(); d.classList.remove("over"); if (e.dataTransfer.files[0]) loadRentalFile(e.dataTransfer.files[0]); };
+  f.onchange = () => { if (f.files[0]) loadRentalFile(f.files[0]); f.value = ""; };
+  document.getElementById("setRental").addEventListener("change", rerender);
+  updateRentalUi();
+}
+// ============================================================
 // 設定の保存・読み込み
 // ============================================================
 // 画面の設定を JSON ファイルに保存し、あとで読み込んで元に戻す。入力ファイル（エントリーリスト等）の中身は含めない。
@@ -1182,6 +1276,7 @@ function collectSettings(){
   o.seedRows = [1, 2, 3, 4].map(i => ({cls: el("sc_cls" + i).value, back: el("sc_back" + i).value, gap: el("sc_gap" + i).value}));
   o.cols = Object.assign({}, COLSHOW);
   o.startFile = ST ? {name: ST.name, rows: ST.list.map(e => [e.cls, e.course, e.lane, fmtStart(e.start)])} : null;
+  o.rentalFile = RC ? {name: RC.name, rows: RC.list.map(c => [c.mgmt, c.card])} : null; o.setRental = document.getElementById("setRental").checked;
   return o;
 }
 function saveSettings(){
@@ -1201,6 +1296,10 @@ function applySettings(o){
   ST = null;
   if (o.startFile && Array.isArray(o.startFile.rows)){ const st = parseStartFile(o.startFile.name || "（保存した設定）", o.startFile.rows.map(csvLine).join("\n")); if (st.list.length) ST = st; }
   el("setTime").checked = !!ST && o.setTime !== false;
+  // レンタルカード番号ファイル
+  RC = null;
+  if (o.rentalFile && Array.isArray(o.rentalFile.rows)){ const rc = parseRentalFile(o.rentalFile.name || "（保存した設定）", o.rentalFile.rows.map(csvLine).join("\n")); if (rc.list.length) RC = rc; }
+  updateRentalUi(); el("setRental").checked = !!RC && o.setRental === true;
   updateStartUi(); radio("noMode", o.noMode); updateStartUi();
   // シード指定：間隔などはすぐ入れ、クラスは画面にあるものだけ選ぶ。まだないクラス（分割後の名前など）は分割したあとで当てはめる
   if (Array.isArray(o.seedRows)){
