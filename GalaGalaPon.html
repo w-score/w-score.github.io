@@ -113,6 +113,7 @@ table.hasnote{width:100%}
     <label><input type="radio" name="noMode" value="cls" checked> クラス内連番</label>
     <label title="同じコースを使うクラスを通して、スタート時刻の早い順に 1, 2, 3… と付けます。コースはスタート時刻設定ファイルから取ります"><input type="radio" name="noMode" value="course" disabled> コース内連番</label>
     <label title="例：1番コースの 12:34 スタート → 1234、11番コースの 12:34 スタート → 11234。スタート時刻設定ファイルが必要です"><input type="radio" name="noMode" value="coursetime" disabled> コース番号＋時刻下３桁</label>
+    <label title="例：1番レーンの 12:34 スタート → 1234、11番レーンの 12:34 スタート → 11234。スタート時刻設定ファイルが必要です"><input type="radio" name="noMode" value="lanetime" disabled> レーン番号＋時刻下３桁</label>
   </div>
   <div id="drop3" style="margin-top:8px;padding:10px">レンタルカード番号ファイル（CSV、省略可）をここへドロップ、またはクリックして選択<br>
     <span class="small">1行に「管理番号, カード番号」（例 001,7201001）。管理番号のないカードは、カード番号だけを1列で書きます（その場合、管理番号は空欄で出力します）。メモの列は読みません。見出し行はあってもなくてもかまいません。</span>
@@ -1123,24 +1124,25 @@ function startNoInfo(){
   const by = {}; ROWS.forEach(r => (by[r.cls || ""] = by[r.cls || ""] || []).push(r));
   const inCls = new Map(); Object.keys(by).forEach(c => by[c].slice().sort(cmpKey).forEach((r, i) => inCls.set(r, i)));
   if (mode === "cls"){ inCls.forEach((i, r) => map.set(r, i + 1)); return {map, alerts}; }
-  const noCourse = [...new Set(ROWS.filter(r => !r.stCourse).map(r => r.cls || "(クラスなし)"))];
-  if (noCourse.length) alerts.push({level: "warn", text: `コースがわからないため、スタートナンバーを付けられないクラスがあります：${noCourse.join("、")}`});
+  const byLane = mode === "lanetime", keyOf = r => byLane ? r.stLane : r.stCourse, keyName = byLane ? "レーン" : "コース";
+  const noCourse = [...new Set(ROWS.filter(r => !keyOf(r)).map(r => r.cls || "(クラスなし)"))];
+  if (noCourse.length) alerts.push({level: "warn", text: `${keyName}がわからないため、スタートナンバーを付けられないクラスがあります：${noCourse.join("、")}`});
   if (mode === "course"){
     const byC = {}; ROWS.forEach(r => { if (r.stCourse) (byC[r.stCourse] = byC[r.stCourse] || []).push(r); });
     const ord = r => ST && ST.by.get(r.cls) ? ST.by.get(r.cls).order : 1e9;
     for (const c of Object.keys(byC)) byC[c].sort((a, b) => (toMin(a.time) ?? 1e9) - (toMin(b.time) ?? 1e9) || ord(a) - ord(b) || inCls.get(a) - inCls.get(b)).forEach((r, i) => map.set(r, i + 1));
     return {map, alerts};
   }
-  // コース番号＋時刻下３桁：1番コース 12:34 → 1234、11番コース 12:34 → 11234
+  // コース番号＋時刻下３桁：1番コース 12:34 → 1234、11番コース 12:34 → 11234（レーン番号＋時刻下３桁も、レーンで同じ作り）
   const noTime = new Set(), seen = new Map(), dups = [];
   ROWS.forEach(r => {
-    if (!r.stCourse) return;
+    if (!keyOf(r)) return;
     const m = /^\s*(\d{1,2}):(\d{2})/.exec(r.time || ""); if (!m){ noTime.add(r.cls); return; }
-    const no = toHankakuDigits(r.stCourse) + String(+m[1] % 10) + m[2]; map.set(r, no);
+    const no = toHankakuDigits(keyOf(r)) + String(+m[1] % 10) + m[2]; map.set(r, no);
     if (seen.has(no)){ if (!dups.includes(no)) dups.push(no); } else seen.set(no, r);
   });
   if (noTime.size) alerts.push({level: "warn", text: `スタート時刻がないため、スタートナンバーを付けられないクラスがあります：${[...noTime].join("、")}`});
-  if (dups.length) alerts.push({level: "warn", text: `スタートナンバーが重なっています（同じコース・同じ時刻）：${dups.slice(0, 8).join("、")}${dups.length > 8 ? " ほか" : ""}`});
+  if (dups.length) alerts.push({level: "warn", text: `スタートナンバーが重なっています（同じ${keyName}・同じ時刻）：${dups.slice(0, 8).join("、")}${dups.length > 8 ? " ほか" : ""}`});
   return {map, alerts};
 }
 function startAlertHtml(){
@@ -1152,7 +1154,8 @@ function updateStartUi(){
   setTime.disabled = !ST; if (!ST) setTime.checked = false;
   const numeric = !!ST && ST.list.every(e => /^[0-9０-９]+$/.test(e.course));
   const radios = [...document.querySelectorAll('input[name="noMode"]')];
-  radios.forEach(el => { el.disabled = !setNo.checked || (el.value === "course" && !ST) || (el.value === "coursetime" && (!ST || !numeric)); });
+  const numericLane = !!ST && ST.list.every(e => /^[0-9０-９]+$/.test(e.lane));
+  radios.forEach(el => { el.disabled = !setNo.checked || (el.value === "course" && !ST) || (el.value === "coursetime" && (!ST || !numeric)) || (el.value === "lanetime" && (!ST || !numericLane)); });
   const cur = radios.find(el => el.checked); if (cur && cur.disabled && setNo.checked) radios.find(el => el.value === "cls").checked = true;
   const info = document.getElementById("stinfo");
   if (!ST){ info.textContent = "スタート時刻設定ファイル：未読込"; }
@@ -1161,6 +1164,7 @@ function updateStartUi(){
     if (ST.bad.length) notes.push(`読めなかった行：${ST.bad.join("、")} 行目`);
     if (ST.dup.length) notes.push(`同じクラスが2回以上あります（最初の行を使います）：${[...new Set(ST.dup)].join("、")}`);
     if (!numeric) notes.push("コース名に数字でないものがあるため、「コース番号＋時刻下３桁」は選べません");
+    if (!numericLane) notes.push("レーン名に数字でないものがあるため、「レーン番号＋時刻下３桁」は選べません");
     info.textContent = `${ST.name}：${ST.list.length} クラス（コース ${new Set(ST.list.map(e => e.course)).size}、レーン ${new Set(ST.list.map(e => e.lane)).size}、最初のスタート ${fmtStart(Math.min(...ST.list.map(e => e.start)))}）` + (notes.length ? "　※" + notes.join("　※") : "");
   }
   document.getElementById("btnStClear").style.display = ST ? "" : "none";
